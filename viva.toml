@@ -1,0 +1,6 @@
+[app]
+name = "tbase"
+id = "dev.tbase.app"
+version = "0.14.2"
+executable = "tbase"
+package = "."

@@ -1,0 +1,16 @@
+# build output
+/tbase.exe
+/tbase.exe~
+/build/
+*.zip
+*.syso
+
+# scratch
+/drag.log
+/app.log
+/*.png
+/tools/dev/*.png
+
+# system files
+Thumbs.db
+.DS_Store
