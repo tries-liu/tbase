@@ -14,7 +14,7 @@
 
 ## 功能
 
-- **布局**：自绘标题栏——应用图标在最上方（可放 `appicon.png` 替换），右上角只有搜索与主题切换；左侧 40px 图标轨（目录 / 日历 / 标签）切换导航面板，点轨道空白收起；右侧图标轨切换大纲
+- **布局**：自绘标题栏——应用图标在最上方（默认图标 `appicon.png`，可自行替换），右上角只有搜索与主题切换；左侧 40px 图标轨（目录 / 日历 / 标签）切换导航面板，点轨道空白收起；右侧图标轨切换大纲
 - **文档视图统一成两行**：第一行是「图标 + 标题」（点图标换图标），第二行是「类型 · 创建时间 · 更新时间 · 自定义标签（带 × ）· ＋标签」；笔记右侧另有编辑/保存图标
 - **打开内容按类型**：笔记是即时渲染编辑器；文档（Word/Excel/PPT/PDF）统一显示**下划线地址 + 目录**——地址点一下用系统程序打开，目录列出章节，不在应用内铺全文；链接同样给下划线地址
 - **多标签页**：打开的笔记/文档并列成标签，可单独关闭；标签栏最左有「关闭其他」图标（只留当前）
@@ -64,6 +64,8 @@
 ## 运行与构建
 
 ```bash
+# 先嵌入 exe 图标与版本信息（生成 rsrc_windows_amd64.syso，仓库里已带一份）
+go-winres simply --icon appicon.ico --manifest gui --product-name tbase     --file-description "tbase 本地知识库" --product-version 0.14.6 --file-version 0.14.6     --copyright "Apache-2.0" --original-filename tbase.exe --arch amd64
 # -trimpath 让二进制里不留本机路径，发布版建议带上
 go build -trimpath -ldflags "-s -w" -o tbase.exe .
 ./tbase.exe

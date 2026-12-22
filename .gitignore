@@ -4,11 +4,13 @@
 /build/
 *.zip
 *.syso
+!rsrc_windows_amd64.syso
 
 # scratch
 /drag.log
 /app.log
 /*.png
+!/appicon.png
 /tools/dev/*.png
 
 # system files

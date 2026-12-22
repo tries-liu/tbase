@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 )
 
@@ -82,4 +83,43 @@ func fileModTime(path string) time.Time {
 		return time.Time{}
 	}
 	return st.ModTime()
+}
+
+// windowIcon returns the icon the taskbar and Alt+Tab show: straight RGBA
+// pixels from appicon.png, plus the .ico beside the program for Windows.
+func windowIcon() app.WindowIcon {
+	exe, err := os.Executable()
+	if err != nil {
+		return app.WindowIcon{}
+	}
+	dir := filepath.Dir(exe)
+
+	var out app.WindowIcon
+	if ico := filepath.Join(dir, "appicon.ico"); fileExists(ico) {
+		out.ResourcePath = ico
+	}
+	f, err := os.Open(filepath.Join(dir, "appicon.png"))
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		return out
+	}
+	b := img.Bounds()
+	rgba := image.NewRGBA(b)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			rgba.Set(x, y, img.At(x, y))
+		}
+	}
+	out.Size = b.Dx()
+	out.RGBA = rgba.Pix
+	return out
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
 }

@@ -26,6 +26,7 @@ var (
 	colDocFolder, colDocNote, colDocLink, colDocFile  ui.Color
 	colChip, colChipMine                              ui.Color
 	colDayMark                                        ui.Color
+	colCard                                           ui.Color
 
 	themeLight = ui.LightTheme()
 	themeDark  = ui.DarkTheme()
@@ -54,6 +55,7 @@ func applyPalette(dark bool) {
 		colChip = ui.RGB(0x2A, 0x2C, 0x31)
 		colChipMine = ui.RGB(0x2A, 0x3A, 0x52)
 		colDayMark = ui.RGB(0x24, 0x30, 0x45)
+		colCard = ui.RGB(0x20, 0x21, 0x25)
 		return
 	}
 	curTheme = themeLight
@@ -73,6 +75,7 @@ func applyPalette(dark bool) {
 	colChip = ui.RGB(0xEF, 0xF1, 0xF4)
 	colChipMine = ui.RGB(0xE4, 0xEE, 0xFC)
 	colDayMark = ui.RGB(0xE7, 0xEF, 0xFB)
+	colCard = ui.RGB(0xFC, 0xFC, 0xFD)
 }
 
 // block is one editable unit of a note.
@@ -186,6 +189,13 @@ func Run(cfg *store.Config) error {
 		}
 	}
 
+	if a.ws == nil && strings.TrimSpace(a.startPath) == "" {
+		a.startPath = a.cfg.Last
+		if a.startPath == "" && len(a.cfg.Recent) > 0 {
+			a.startPath = a.cfg.Recent[0]
+		}
+	}
+
 	a.titleIcon = loadAppIcon()
 	dark := winutil.SystemDark()
 	applyPalette(dark)
@@ -199,6 +209,8 @@ func Run(cfg *store.Config) error {
 		// The page draws its own strip on top, so the app icon sits at the very
 		// top of the window and the buttons keep their place on the right.
 		WindowMode: app.WindowCustomTitlebar,
+		// taskbar and Alt+Tab follow the same picture as the title bar
+		Icon: windowIcon(),
 		// Never lose a block that was still being edited.
 		OnCloseRequest: func(allow func()) {
 			a.commitEdit()
@@ -221,8 +233,9 @@ func (a *App) page() {
 
 func (a *App) startPage() {
 	ui.Column().Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Column().Width(520).Pad(28).Gap(14).Radius(14).Background(ui.RGB(0xFC, 0xFC, 0xFD)).
-			Border(1, colLine).Children(func() {
+		card := ui.Column().Width(520).Pad(28).Gap(14).Radius(14).Background(colCard).
+			Border(1, colLine)
+		card.Children(func() {
 			ui.Text("tbase").FontSize(26).Bold().Color(colText)
 			ui.Text("本地 Markdown 知识库 · 纯原生渲染 · 不依赖浏览器").FontSize(12).Color(colMuted)
 			if a.creating {
@@ -231,13 +244,17 @@ func (a *App) startPage() {
 				a.openForm()
 			}
 		})
+		// A plain Enter belongs to the focused text field, so each field asks
+		// for its own submit (Submitted) instead of a page-wide shortcut.
 	})
 }
 
 func (a *App) openForm() {
+	submitted := false
 	ui.Text("存储目录").FontSize(12).Color(colMuted)
 	ui.Row().FillWidth().Gap(8).Children(func() {
-		ui.TextField(&a.startPath, "存储目录", `D:\notes\我的知识库`).FillWidth()
+		field := ui.TextField(&a.startPath, "存储目录", `D:\notes\我的知识库`).FillWidth()
+		submitted = submitted || field.Submitted()
 		if ui.Button("浏览…").Clicked() {
 			if p := winutil.PickFolder("选择知识库目录"); p != "" {
 				a.startPath = p
@@ -245,7 +262,11 @@ func (a *App) openForm() {
 		}
 	})
 	ui.Text("密码").FontSize(12).Color(colMuted)
-	ui.TextField(&a.startPwd, "密码", "知识库密码").FillWidth().Secure()
+	pw := ui.TextField(&a.startPwd, "密码", "知识库密码").FillWidth().Secure()
+	submitted = submitted || pw.Submitted()
+	if submitted {
+		a.openWorkspace()
+	}
 	if a.startErr != "" {
 		ui.Text(a.startErr).FontSize(12).Color(colDanger)
 	}
@@ -255,9 +276,7 @@ func (a *App) openForm() {
 		}
 		if ui.Button("新建知识库").Clicked() {
 			a.creating = true
-			if a.newDir == "" {
-				a.newDir = a.startPath
-			}
+			a.startErr = ""
 		}
 	})
 	recent := a.cfg.Recent
@@ -274,23 +293,33 @@ func (a *App) openForm() {
 }
 
 func (a *App) createForm() {
+	created := false
 	ui.Text("名称").FontSize(12).Color(colMuted)
-	ui.TextField(&a.newName, "名称", "我的知识库").FillWidth()
+	nameField := ui.TextField(&a.newName, "名称", "给知识库起个名字").FillWidth()
+	created = created || nameField.Submitted()
 	ui.Text("存储目录（需为空目录）").FontSize(12).Color(colMuted)
 	ui.Row().FillWidth().Gap(8).Children(func() {
-		ui.TextField(&a.newDir, "存储目录", `D:\notes\我的知识库`).FillWidth()
+		dirField := ui.TextField(&a.newDir, "存储目录", `D:\notes\我的知识库`).FillWidth()
+		created = created || dirField.Submitted()
 		if ui.Button("浏览…").Clicked() {
 			if p := winutil.PickFolder("选择存储目录"); p != "" {
 				a.newDir = p
+				if strings.TrimSpace(a.newName) == "" {
+					a.newName = filepath.Base(p)
+				}
 			}
 		}
 	})
 	ui.Text("密码").FontSize(12).Color(colMuted)
-	ui.TextField(&a.newPwd, "密码", "用于解锁知识库").FillWidth().Secure()
-	ui.TextField(&a.newPwd2, "确认密码", "再输入一次").FillWidth().Secure()
+	pw1 := ui.TextField(&a.newPwd, "密码", "用于解锁知识库").FillWidth().Secure()
+	pw2 := ui.TextField(&a.newPwd2, "确认密码", "再输入一次").FillWidth().Secure()
+	created = created || pw1.Submitted() || pw2.Submitted()
 	ui.Checkbox(&a.encrypt, "加密存储（笔记与链接以密文落盘，忘记密码不可恢复）")
 	if a.startErr != "" {
 		ui.Text(a.startErr).FontSize(12).Color(colDanger)
+	}
+	if created {
+		a.createWorkspace()
 	}
 	ui.Row().FillWidth().Gap(8).Children(func() {
 		if ui.Button("创建").Clicked() {
@@ -329,7 +358,12 @@ func (a *App) createWorkspace() {
 	}
 	name := strings.TrimSpace(a.newName)
 	if name == "" {
-		name = "我的知识库"
+		a.startErr = "请填写知识库名称"
+		return
+	}
+	if strings.TrimSpace(a.newDir) == "" {
+		a.startErr = "请选择存储目录"
+		return
 	}
 	ws, err := store.Create(strings.TrimSpace(a.newDir), name, a.newPwd, a.encrypt)
 	if err != nil {
@@ -530,8 +564,12 @@ func (a *App) treeRows(n *store.Node, depth int) {
 				a.iconOpen = true
 			}
 			if a.renamingRel == node.Rel {
-				ui.TextField(&a.renameVal, "名称", "").FillWidth().MinWidth(110)
+				field := ui.TextField(&a.renameVal, "名称", "").FillWidth().MinWidth(110)
 				a.rowAction(icoCheck, "确定重命名", func() { a.commitInlineRename(node.Rel) })
+				// Enter commits, like the ✓ button
+				if field.Submitted() {
+					a.commitInlineRename(node.Rel)
+				}
 				return
 			}
 			a.clipText(node.Name, 13, false, colText)

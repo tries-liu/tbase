@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"tbase/internal/doc"
@@ -84,26 +85,43 @@ func (a *App) newNodeDialog() {
 		return
 	}
 	ui.Modal(&a.newOpen, "新建", ui.ModalSpec{Width: 520}, func() {
-		ui.Column().FillWidth().Gap(12).Children(func() {
-			// the three kinds a node can be
-			ui.Row().Gap(8).Children(func() {
+		body := ui.Column().FillWidth().Gap(12)
+		body.Children(func() {
+			// the four kinds a node can be, each with the icon it will get
+			ui.Row().FillWidth().Gap(8).Children(func() {
 				for _, opt := range []struct {
 					kind int
 					text string
-				}{{0, "笔记"}, {3, "文件"}, {2, "链接"}} {
+					icon gfx.Icon
+				}{
+					{0, "笔记", icoNote},
+					{1, "目录", icoFolder},
+					{2, "链接", icoLink},
+					{3, "文件", icoDoc},
+				} {
 					choice := opt
-					btn := ui.Button(choice.text)
+					cell := ui.Column().Grow(1).Height(64).Items(ui.Center).Justify(ui.Center).
+						Gap(4).Radius(8).Border(1, colLine).Hit(ui.ID(), choice.text)
 					if a.newKind == choice.kind {
-						btn = btn.Background(colSelect)
+						cell = cell.Background(colSelect).Border(1, colAccent)
 					}
-					if btn.Clicked() {
+					cell.Children(func() {
+						ui.Icon(choice.icon).Width(20).Height(20).Color(iconKindColor(choice.kind))
+						ink := colMuted
+						if a.newKind == choice.kind {
+							ink = colText
+						}
+						ui.Text(choice.text).FontSize(12).Color(ink)
+					})
+					if cell.Clicked() {
 						a.newKind = choice.kind
 					}
 				}
 			})
 
 			ui.Text("名称").FontSize(12).Color(colMuted)
-			ui.TextField(&a.newTitle, "名称", "留空则自动命名").FillWidth()
+			nameField := ui.TextField(&a.newTitle, "名称", "留空则自动命名").FillWidth()
+			submit := nameField.Submitted()
 
 			if a.newKind == 2 || a.newKind == 3 {
 				label := "网址"
@@ -114,7 +132,8 @@ func (a *App) newNodeDialog() {
 				}
 				ui.Text(label).FontSize(12).Color(colMuted)
 				ui.Row().FillWidth().Gap(8).Children(func() {
-					ui.TextField(&a.newTarget, label, cue).FillWidth()
+					targetField := ui.TextField(&a.newTarget, label, cue).FillWidth()
+					submit = submit || targetField.Submitted()
 					if ui.Button("浏览…").Clicked() {
 						if p := winutil.PickFile("选择文件", "*.*"); p != "" {
 							a.newTarget = p
@@ -127,6 +146,9 @@ func (a *App) newNodeDialog() {
 			}
 			if a.newErr != "" {
 				ui.Text(a.newErr).FontSize(12).Color(colDanger)
+			}
+			if submit {
+				a.doCreate()
 			}
 		})
 	}, func() {
@@ -187,25 +209,21 @@ func (a *App) renameDialog() {
 		return
 	}
 	ui.Modal(&a.renameOpen, "重命名", ui.ModalSpec{Width: 420}, func() {
-		ui.Column().FillWidth().Gap(8).Children(func() {
-			ui.TextField(&a.renameVal, "新名称", "").FillWidth()
+		body := ui.Column().FillWidth().Gap(8)
+		renamed := false
+		body.Children(func() {
+			field := ui.TextField(&a.renameVal, "新名称", "").FillWidth()
+			renamed = field.Submitted()
 		})
+		if renamed {
+			a.applyRename()
+		}
 	}, func() {
 		if ui.Button("取消").Clicked() {
 			a.renameOpen = false
 		}
 		if ui.Button("确定").Clicked() {
-			node := a.ws.Find(a.sel)
-			if node != nil {
-				rel, err := a.ws.Rename(node.Rel, a.renameVal)
-				if err != nil {
-					a.status = err.Error()
-				} else {
-					a.sel = rel
-					a.selectNode(rel)
-				}
-			}
-			a.renameOpen = false
+			a.applyRename()
 		}
 	})
 }
@@ -215,24 +233,19 @@ func (a *App) deleteDialog() {
 		return
 	}
 	ui.Modal(&a.confirmDelete, "删除", ui.ModalSpec{Width: 420, Description: "删除后不可恢复。"}, func() {
-		ui.Text("确定删除选中的节点及其全部子项吗？").FontSize(13)
+		body := ui.Column().FillWidth().Gap(6)
+		body.Children(func() {
+			ui.Text("确定删除选中的节点及其全部子项吗？").FontSize(13)
+		})
+		if body.Shortcut(0, "enter") {
+			a.confirmDeleteNow()
+		}
 	}, func() {
 		if ui.Button("取消").Clicked() {
 			a.confirmDelete = false
 		}
 		if ui.Button("删除").Clicked() {
-			if a.pendingDelete != "" {
-				rel := a.pendingDelete
-				if err := a.ws.Delete(rel); err != nil {
-					a.status = err.Error()
-				} else {
-					a.forgetTab(rel)
-				}
-			}
-			a.confirmDelete = false
-			a.pendingDelete = ""
-			a.sel = ""
-			a.selectFirst()
+			a.confirmDeleteNow()
 		}
 	})
 }
@@ -248,8 +261,8 @@ func (a *App) searchDialog() {
 	ui.Modal(&a.searchOpen, "搜索与标签过滤", ui.ModalSpec{Width: 780, Height: 580}, func() {
 		ui.Column().FillWidth().FillHeight().Gap(8).Children(func() {
 			ui.Row().FillWidth().Gap(8).Children(func() {
-				ui.TextField(&a.searchQ, "关键词", "标题、正文、链接或文档名").FillWidth()
-				if ui.Button("搜索").Clicked() {
+				field := ui.TextField(&a.searchQ, "关键词", "标题、正文、链接或文档名").FillWidth()
+				if ui.Button("搜索").Clicked() || field.Submitted() {
 					a.runSearch()
 				}
 			})
@@ -345,24 +358,25 @@ func (a *App) tagDialog() {
 		}
 	}
 	ui.Modal(&a.tagOpen, "标签", ui.ModalSpec{Width: 460}, func() {
-		ui.Column().FillWidth().Gap(8).Children(func() {
+		body := ui.Column().FillWidth().Gap(8)
+		tagSaved := false
+		body.Children(func() {
 			ui.Text("用逗号、空格或顿号分隔，例如：项目A 会议 重要").FontSize(12).Color(colMuted)
-			ui.TextField(&a.tagVal, "标签", "输入标签").FillWidth()
+			tagField := ui.TextField(&a.tagVal, "标签", "输入标签").FillWidth()
+			tagSaved = tagField.Submitted()
 			if len(auto) > 0 {
 				ui.Text("自动标签：" + strings.Join(auto, " · ")).FontSize(11).Color(colMuted)
 			}
 		})
+		if tagSaved {
+			a.saveTags()
+		}
 	}, func() {
 		if ui.Button("取消").Clicked() {
 			a.tagOpen = false
 		}
 		if ui.Button("保存").Clicked() {
-			if err := a.ws.SetTags(a.sel, a.tagVal); err != nil {
-				a.status = err.Error()
-			} else {
-				a.status = "标签已保存"
-			}
-			a.tagOpen = false
+			a.saveTags()
 		}
 	})
 }
@@ -406,4 +420,58 @@ func (a *App) docOutline(abs, name string) {
 			})
 		}
 	})
+}
+
+// iconKindColor is the accent a fresh node of this kind gets in the picker.
+func iconKindColor(kind int) ui.Color {
+	switch kind {
+	case 1:
+		return colDocFolder
+	case 2:
+		return colDocLink
+	case 3:
+		return colDocFile
+	}
+	return colDocNote
+}
+
+// applyRename saves the rename dialog's value.
+func (a *App) applyRename() {
+	node := a.ws.Find(a.sel)
+	if node != nil {
+		rel, err := a.ws.Rename(node.Rel, a.renameVal)
+		if err != nil {
+			a.status = err.Error()
+		} else {
+			a.sel = rel
+			a.selectNode(rel)
+		}
+	}
+	a.renameOpen = false
+}
+
+// saveTags writes the tag dialog's value back to the selected node.
+func (a *App) saveTags() {
+	if err := a.ws.SetTags(a.sel, a.tagVal); err != nil {
+		a.status = err.Error()
+	} else {
+		a.status = "标签已保存"
+	}
+	a.tagOpen = false
+}
+
+// confirmDeleteNow removes the pending node and its subtree.
+func (a *App) confirmDeleteNow() {
+	if a.pendingDelete != "" {
+		rel := a.pendingDelete
+		if err := a.ws.Delete(rel); err != nil {
+			a.status = err.Error()
+		} else {
+			a.forgetTab(rel)
+		}
+	}
+	a.confirmDelete = false
+	a.pendingDelete = ""
+	a.sel = ""
+	a.selectFirst()
 }

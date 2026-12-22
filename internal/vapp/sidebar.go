@@ -120,6 +120,15 @@ func (a *App) catalogPanel() {
 	}
 	ui.Scroll().Fill().Children(func() {
 		ui.Column().FillWidth().Pad(6).Gap(1).Children(func() {
+			if a.ws.Tree == nil || len(a.ws.Tree.Children) == 0 {
+				// an empty knowledge base still needs a first step
+				ui.Text("这里还没有内容").FontSize(12).Color(colMuted).Pad(8)
+				if ui.Button("＋ 新建笔记或目录").Clicked() {
+					a.sel = ""
+					a.openNew(0)
+				}
+				return
+			}
 			a.treeRows(a.ws.Tree, 0)
 		})
 	})

@@ -17,7 +17,7 @@ if (-not (Test-Path $exe)) {
 Write-Host "安装目录: $InstallDir"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item $exe (Join-Path $InstallDir "tbase.exe") -Force
-foreach ($extra in @("README.md", "LICENSE")) {
+foreach ($extra in @("README.md", "LICENSE", "appicon.png", "appicon.ico")) {
     $src = Join-Path $here $extra
     if (Test-Path $src) { Copy-Item $src (Join-Path $InstallDir $extra) -Force }
 }
@@ -33,13 +33,14 @@ $lnk = $ws.CreateShortcut((Join-Path $startMenu "tbase.lnk"))
 $lnk.TargetPath = Join-Path $InstallDir "tbase.exe"
 $lnk.WorkingDirectory = $InstallDir
 $lnk.Description = "tbase 本地 Markdown 知识库"
+$lnk.IconLocation = Join-Path $InstallDir "appicon.ico"
 $lnk.Save()
 
 # 卸载入口（设置 → 应用 里可见）
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\tbase"
 New-Item -Force -Path $uninstallKey | Out-Null
 Set-ItemProperty $uninstallKey "DisplayName" "tbase 本地知识库"
-Set-ItemProperty $uninstallKey "DisplayVersion" "0.14.2"
+Set-ItemProperty $uninstallKey "DisplayVersion" "0.14.6"
 Set-ItemProperty $uninstallKey "Publisher" "tbase"
 Set-ItemProperty $uninstallKey "InstallLocation" $InstallDir
 Set-ItemProperty $uninstallKey "DisplayIcon" (Join-Path $InstallDir "tbase.exe")

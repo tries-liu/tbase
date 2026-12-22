@@ -10,6 +10,7 @@ import (
 // Config is the per-user app configuration (remembered workspaces).
 type Config struct {
 	Recent []string `json:"recent"`
+	Last   string   `json:"last,omitempty"` // most recently opened workspace
 }
 
 // ConfigDir returns %AppData%\tbase.
@@ -44,6 +45,7 @@ func (c *Config) Remember(root string) {
 		out = out[:8]
 	}
 	c.Recent = out
+	c.Last = root
 	_ = c.Save()
 }
 
