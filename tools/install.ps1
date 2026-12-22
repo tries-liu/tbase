@@ -40,7 +40,7 @@ $lnk.Save()
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\tbase"
 New-Item -Force -Path $uninstallKey | Out-Null
 Set-ItemProperty $uninstallKey "DisplayName" "tbase 本地知识库"
-Set-ItemProperty $uninstallKey "DisplayVersion" "0.14.6"
+Set-ItemProperty $uninstallKey "DisplayVersion" "0.14.7"
 Set-ItemProperty $uninstallKey "Publisher" "tbase"
 Set-ItemProperty $uninstallKey "InstallLocation" $InstallDir
 Set-ItemProperty $uninstallKey "DisplayIcon" (Join-Path $InstallDir "tbase.exe")

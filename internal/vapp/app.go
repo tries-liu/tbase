@@ -18,6 +18,9 @@ import (
 	"tbase/internal/winutil"
 )
 
+// appTitle is the window title: the resize helper finds the window by it.
+const appTitle = "tbase — 本地知识库"
+
 // Shell colours. applyPalette rewrites them when the theme changes, so the rest
 // of the interface keeps reading the same names.
 var (
@@ -157,6 +160,7 @@ type App struct {
 
 	confirmDelete bool
 	pendingDelete string
+	grown         bool
 	outlineRel    string
 	outlineMod    time.Time
 	outlineItems  []doc.Entry
@@ -201,11 +205,12 @@ func Run(cfg *store.Config) error {
 	applyPalette(dark)
 	a.dark = dark
 	return desktop.Run(app.Config{
-		Title:     "tbase — 本地知识库",
-		Width:     1240,
-		Height:    800,
-		MinWidth:  900,
-		MinHeight: 560,
+		Title: appTitle,
+		// the start page only needs a small window; attach() grows it
+		Width:     560,
+		Height:    494,
+		MinWidth:  520,
+		MinHeight: 420,
 		// The page draws its own strip on top, so the app icon sits at the very
 		// top of the window and the buttons keep their place on the right.
 		WindowMode: app.WindowCustomTitlebar,
@@ -221,10 +226,19 @@ func Run(cfg *store.Config) error {
 
 func (a *App) page() {
 	if a.ws == nil {
-		ui.Column().Fill().Background(colCanvas).Children(func() { a.startPage() })
+		ui.Column().Fill().Background(colCard).Children(func() { a.startPage() })
 		return
 	}
 	a.shortcuts()
+	// the start page opens small; the first workspace view asks for the
+	// full window once the window itself exists
+	if !a.grown {
+		a.grown = true
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			_ = winutil.ResizeAppWindow(appTitle, 1240, 800)
+		}()
+	}
 	ui.Column().Fill().Background(colCanvas).Children(func() { a.mainPage() })
 	a.dialogs()
 }
@@ -232,11 +246,19 @@ func (a *App) page() {
 // ---------- startup ----------
 
 func (a *App) startPage() {
-	ui.Column().Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
-		card := ui.Column().Width(520).Pad(28).Gap(14).Radius(14).Background(colCard).
-			Border(1, colLine)
-		card.Children(func() {
-			ui.Text("tbase").FontSize(26).Bold().Color(colText)
+	leading, trailing := ui.TitlebarInsets()
+	ui.Column().Fill().Children(func() {
+		// one box: icon and the window's own buttons in the top row
+		ui.Row().FillWidth().Height(44).PadLeft(leading + 16).PadRight(trailing + 8).
+			Items(ui.Center).Gap(8).MovesWindow().Children(func() {
+			if a.titleIcon != nil {
+				ui.Image(*a.titleIcon).Width(20).Height(20)
+			} else {
+				ui.Icon(icoBook).Width(20).Height(20).Color(colAccent)
+			}
+			ui.Spacer().FillWidth()
+		})
+		ui.Column().FillWidth().FillHeight().PadSides(22, 4, 22, 16).Gap(12).Children(func() {
 			ui.Text("本地 Markdown 知识库 · 纯原生渲染 · 不依赖浏览器").FontSize(12).Color(colMuted)
 			if a.creating {
 				a.createForm()
@@ -244,8 +266,6 @@ func (a *App) startPage() {
 				a.openForm()
 			}
 		})
-		// A plain Enter belongs to the focused text field, so each field asks
-		// for its own submit (Submitted) instead of a page-wide shortcut.
 	})
 }
 
@@ -280,6 +300,9 @@ func (a *App) openForm() {
 		}
 	})
 	recent := a.cfg.Recent
+	if len(recent) > 5 {
+		recent = recent[:5]
+	}
 	if len(recent) > 0 {
 		ui.Divider()
 		ui.Text("最近打开").FontSize(12).Color(colMuted)
@@ -503,7 +526,9 @@ func (a *App) titleBar() {
 			ui.Icon(icoBook).Width(18).Height(18).Color(colAccent)
 		}
 		ui.Text("tbase").FontSize(14).Bold().Color(colText)
-		ui.Text(a.ws.Meta.Name).FontSize(11).Color(colMuted)
+		if a.ws != nil {
+			ui.Text(a.ws.Meta.Name).FontSize(11).Color(colMuted)
+		}
 		ui.Spacer().FillWidth()
 		// the window buttons live at the far right of this strip too
 	})

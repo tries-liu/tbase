@@ -66,8 +66,9 @@
 ```bash
 # 先嵌入 exe 图标与版本信息（生成 rsrc_windows_amd64.syso，仓库里已带一份）
 go-winres simply --icon appicon.ico --manifest gui --product-name tbase     --file-description "tbase 本地知识库" --product-version 0.14.6 --file-version 0.14.6     --copyright "Apache-2.0" --original-filename tbase.exe --arch amd64
-# -trimpath 让二进制里不留本机路径，发布版建议带上
-go build -trimpath -ldflags "-s -w" -o tbase.exe .
+# -H windowsgui 让 exe 走 GUI 子系统（否则双击会弹一个命令行窗口）
+# -trimpath 让二进制里不留本机路径
+go build -trimpath -ldflags "-H windowsgui -s -w" -o tbase.exe .
 ./tbase.exe
 ```
 
@@ -86,7 +87,8 @@ go run ./tools/mkws "D:/tbase-demo"   # 生成的演示库密码是 demo1234
 打包（需要 Viva CLI，`go install github.com/vivaui/viva/cmd/viva@v0.7.1`）：
 
 ```bash
-viva package --target windows --format zip --no-sign   --file tools/install.ps1=install.ps1 --file tools/uninstall.ps1=uninstall.ps1 --file README.md=README.md
+# --program 用刚构建的 exe，保证包里的程序也是 GUI 子系统
+viva package --program tbase.exe --target windows --format zip --no-sign   --file tools/install.ps1=install.ps1 --file tools/uninstall.ps1=uninstall.ps1 --file README.md=README.md
 # → build/tbase-<version>-windows-amd64.zip（含 tbase.exe、install.ps1、uninstall.ps1）
 ```
 
