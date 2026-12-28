@@ -45,7 +45,7 @@ func (w *Workspace) rebuildLinks() {
 					if err == nil {
 						for line, targets := range scanLinks(body) {
 							for _, t := range targets {
-								t.Rel = resolveTitle(titles, t.Title)
+								t.Rel = resolveTitle(titles, c.Rel, t.Title)
 								fwd[c.Rel] = append(fwd[c.Rel], t)
 								if t.Rel != "" && t.Rel != c.Rel {
 									back[t.Rel] = append(back[t.Rel], linkRef{
@@ -66,16 +66,22 @@ func (w *Workspace) rebuildLinks() {
 	w.fwd, w.back, w.linkDirty = fwd, back, false
 }
 
-// noteTitles maps a lowercased title and path to a note's relative path.
+// noteTitles maps a lowercased title and path to a node's relative path.
+// Folders are included, so a link may point at a directory.
 func (w *Workspace) noteTitles() map[string]string {
 	out := map[string]string{}
 	var walk func(n *Node)
 	walk = func(n *Node) {
 		for _, c := range n.Children {
-			if c.Kind == KindNote {
+			switch c.Kind {
+			case KindNote:
+				display := strings.ToLower(trimExt(baseName(c.Rel)))
+				out[display] = c.Rel
 				out[strings.ToLower(c.Name)] = c.Rel
 				out[strings.ToLower(c.Rel)] = c.Rel
-				out[strings.ToLower(trimExt(baseName(c.Rel)))] = c.Rel
+			case KindFolder:
+				out[strings.ToLower(c.Rel)] = c.Rel
+				out[strings.ToLower(c.Name)] = c.Rel
 			}
 			walk(c)
 		}
@@ -86,10 +92,39 @@ func (w *Workspace) noteTitles() map[string]string {
 	return out
 }
 
-func resolveTitle(titles map[string]string, title string) string {
+// resolveTitle finds the node a [[link]] names. A title with a slash is a path:
+// it is tried beside the linking note first, then from the root. A bare title
+// matches any node with that name or path suffix.
+func resolveTitle(titles map[string]string, sourceRel, title string) string {
 	t := strings.ToLower(strings.TrimSpace(title))
 	if t == "" {
 		return ""
+	}
+	if strings.Contains(t, "/") {
+		var cands []string
+		if dir := ParentRel(sourceRel); dir != "" {
+			cands = append(cands, strings.ToLower(dir)+"/"+t)
+		}
+		cands = append(cands, t)
+		for _, c := range cands {
+			c = strings.TrimSuffix(c, "/")
+			if rel, ok := titles[c]; ok {
+				return rel
+			}
+			if rel, ok := titles[strings.TrimSuffix(c, ".md")+".md"]; ok {
+				return rel
+			}
+		}
+		return ""
+	}
+	// a bare name prefers the linking note's own folder
+	if dir := ParentRel(sourceRel); dir != "" {
+		if rel, ok := titles[strings.ToLower(dir)+"/"+t]; ok {
+			return rel
+		}
+		if rel, ok := titles[strings.ToLower(dir)+"/"+t+".md"]; ok {
+			return rel
+		}
 	}
 	if rel, ok := titles[t]; ok {
 		return rel
@@ -194,7 +229,7 @@ func (w *Workspace) FindByTitle(title string) *Node {
 	if t == "" {
 		return nil
 	}
-	rel := resolveTitle(w.noteTitles(), t)
+	rel := resolveTitle(w.noteTitles(), "", t)
 	if rel == "" {
 		return nil
 	}
@@ -217,4 +252,34 @@ func (w *Workspace) NoteNames() []string {
 		walk(w.Tree)
 	}
 	return out
+}
+
+// ResolveLink resolves a [[link]] written inside sourceRel, for the editor's
+// preview and the picker. It returns the node's relative path, or "".
+func (w *Workspace) ResolveLink(sourceRel, title string) string {
+	return resolveTitle(w.noteTitles(), sourceRel, title)
+}
+
+// TitleCounts counts notes per lowercased display name, so the UI can show a
+// path where a bare title would be ambiguous.
+func (w *Workspace) TitleCounts() map[string]int {
+	out := map[string]int{}
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		for _, c := range n.Children {
+			if c.Kind == KindNote {
+				out[strings.ToLower(c.Name)]++
+			}
+			walk(c)
+		}
+	}
+	if w.Tree != nil {
+		walk(w.Tree)
+	}
+	return out
+}
+
+// NodeDir is the folder's display path of a node, "" at the root.
+func NodeDir(rel string) string {
+	return ParentRel(rel)
 }

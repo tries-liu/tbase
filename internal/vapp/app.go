@@ -18,6 +18,10 @@ import (
 	"tbase/internal/winutil"
 )
 
+// appVersion is shown in the settings' about section; keep it in step with
+// viva.toml when a release is cut.
+const appVersion = "0.17.0"
+
 // appTitle is the window title: the resize helper finds the window by it.
 const appTitle = "tbase — 本地知识库"
 
@@ -158,20 +162,34 @@ type App struct {
 	renameVal      string
 	newErr         string
 
-	confirmDelete bool
-	pendingDelete string
-	grown         bool
-	outlineRel    string
-	outlineMod    time.Time
-	outlineItems  []doc.Entry
-	outlineErr    error
+	confirmDelete  bool
+	pendingDelete  string
+	settingsOpen   bool
+	settingsTab    int
+	iconGroup      string
+	wikiChoices    []wikiChoice
+	wikiIdx        int
+	wikiQuery      string
+	wikiQueryStart int
+	setOldPwd      string
+	setNewPwd      string
+	setNewPwd2     string
+	settingsErr    string
+	grown          bool
+	outlineRel     string
+	outlineMod     time.Time
+	outlineItems   []doc.Entry
+	outlineErr     error
 
 	status string
+
+	navSplit ui.SplitterState
 }
 
 // Run opens the application window.
 func Run(cfg *store.Config) error {
 	a := &App{cfg: cfg, expanded: map[string]bool{}, editIdx: -1, copyIn: true, navOpen: true}
+	a.navSplit.Pos = 272
 
 	// Command line / automation: TBASE_WORKSPACE and TBASE_PASSWORD open a
 	// workspace without the chooser (still verified against the same scrypt
@@ -205,7 +223,7 @@ func Run(cfg *store.Config) error {
 	applyPalette(dark)
 	a.dark = dark
 	return desktop.Run(app.Config{
-		Title: appTitle,
+		Title: "tbase — 本地知识库",
 		// the start page only needs a small window; attach() grows it
 		Width:     560,
 		Height:    494,
@@ -235,8 +253,12 @@ func (a *App) page() {
 	if !a.grown {
 		a.grown = true
 		go func() {
-			time.Sleep(30 * time.Millisecond)
-			_ = winutil.ResizeAppWindow(appTitle, 1240, 800)
+			for i := 0; i < 100; i++ {
+				if err := winutil.ResizeAppWindow(appTitle, 1240, 800); err == nil {
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
 		}()
 	}
 	ui.Column().Fill().Background(colCanvas).Children(func() { a.mainPage() })
@@ -407,6 +429,12 @@ func (a *App) attach(ws *store.Workspace) {
 // shortcuts wires the keyboard: Ctrl+S saves, Esc drops the block being
 // edited, Ctrl+Enter commits it, Ctrl+F searches.
 func (a *App) shortcuts() {
+	if !a.selIsNote() {
+		if ui.Shortcut(ui.Primary, "f") {
+			a.openSearch()
+		}
+		return
+	}
 	if a.editIdx >= 0 {
 		if ui.Shortcut(0, "escape") {
 			a.cancelEdit()
@@ -431,7 +459,9 @@ func (a *App) cancelEdit() {
 }
 
 // tagChips draws the automatic and user tags of a node; a chip filters search.
-func (a *App) tagChips(rel string) {
+// tagChips draws the node's tags. editable adds the × on user tags and the
+// ＋标签 button; documents and links show a read-only row.
+func (a *App) tagChips(rel string, editable bool) {
 	tags := a.ws.TagsOf(rel)
 	if len(tags) == 0 {
 		return
@@ -447,7 +477,7 @@ func (a *App) tagChips(rel string) {
 				Background(bg).HitWith(ui.ID(), tag.Label, gfx.HitOptions{Cursor: gfx.PointerCursorHand})
 			chip.Children(func() {
 				ui.Text(tag.Label).FontSize(11).Color(colMuted)
-				if tag.Auto {
+				if tag.Auto || !editable {
 					return
 				}
 				// a user tag carries its own × inside the pill
@@ -502,7 +532,7 @@ func (a *App) mainPage() {
 			a.leftRail()
 			if a.navOpen {
 				a.navPanel()
-				ui.Column().FillHeight().Width(1).Background(colLine)
+				ui.Splitter(&a.navSplit)
 			}
 			a.content()
 			if a.outlineOpen {
@@ -539,6 +569,12 @@ func (a *App) actionBar() {
 	ui.Row().FillWidth().Height(42).PadX(12).Items(ui.Center).Gap(8).Background(colBar).
 		Children(func() {
 			ui.Spacer().FillWidth()
+			a.iconButton(icoGear, "知识库设置", func() {
+				a.settingsOpen = true
+				a.settingsTab = 0
+				a.setOldPwd, a.setNewPwd, a.setNewPwd2 = "", "", ""
+				a.settingsErr = ""
+			})
 			a.iconButton(icoSearch, "搜索", func() { a.openSearch() })
 			a.iconButton(icoTheme(a.dark), "切换主题", func() {
 				a.dark = !a.dark
@@ -675,6 +711,8 @@ func (a *App) content() {
 	content := ui.Column().Fill().Background(colCanvas).Hit(ui.ID(), "内容区")
 	if content.Clicked() {
 		a.renamingRel = ""
+		// clicking the blank space around the blocks finishes the edit
+		a.commitEdit()
 	}
 	content.Children(func() {
 		if len(a.tabs) > 0 {
@@ -711,7 +749,18 @@ func (a *App) noteBody(node *store.Node) {
 		a.scroll = sb.ScrollState()
 		sb.Fill().Children(func() {
 			ui.Row().FillWidth().Justify(ui.Center).Children(func() {
-				ui.Column().FillWidth().MaxWidth(860).PadSides(24, 24, 24, 24).Gap(4).Children(func() {
+				ui.Column().FillWidth().MaxWidthPercent(88).PadSides(24, 24, 24, 24).Gap(4).Children(func() {
+					if len(a.blocks) == 0 {
+						start := ui.Row().FillWidth().Height(34).PadX(10).Radius(6).
+							HitWith(ui.ID(), "开始写", gfx.HitOptions{Cursor: gfx.PointerCursorHand})
+						start.Children(func() {
+							ui.Text("点这里开始写…").FontSize(14).Color(colMuted)
+						})
+						if start.Clicked() {
+							a.blocks = []*block{{}}
+							a.beginEdit(0)
+						}
+					}
 					for i := range a.blocks {
 						a.blockView(i)
 					}
@@ -725,30 +774,106 @@ func (a *App) noteBody(node *store.Node) {
 
 func (a *App) blockView(i int) {
 	if i == a.editIdx {
-		ui.TextArea(&a.editBuf, "编辑块", "空段落").FillWidth().AutoGrow(24)
+		// One line is edited in a field, which can take Enter, Tab and
+		// Backspace; lists, code and tables keep the text area and its keys.
+		if !strings.Contains(a.editBuf, "\n") && !strings.Contains(a.blocks[i].text, "\n") {
+			field := ui.TextField(&a.editBuf, "编辑块", "空段落").FillWidth().AutoFocus()
+			field = field.OnKey(func(e gfx.KeyEvent) gfx.EventResult {
+				return a.editKey(i, e)
+			})
+			if field.Submitted() {
+				a.newBlockAfter(i)
+			}
+		} else {
+			ui.TextArea(&a.editBuf, "编辑块", "空段落").FillWidth().AutoGrow(24).AutoFocus()
+		}
 		if a.editBuf != a.seenBuf {
 			a.seenBuf = a.editBuf
 		}
-		// live rendered preview of the block being edited
+		// live rendered preview, right under the source and with no extra card
 		preview := &a.blocks[i].state
-		preview.Source = wikiToMarkdown(a.editBuf)
+		preview.Source = a.wikiToChips(a.editBuf)
 		preview.Style = mdview.Style{Size: 15, LineHeight: 26}
-		ui.Column().FillWidth().Pad(10).Radius(8).Background(colBar).
-			Border(1, colLine).Children(func() {
+		ui.Column().FillWidth().Children(func() {
 			mdview.View("实时预览", preview).FillWidth().Height(previewHeight(a.editBuf))
 		})
 		a.linkPicker(a.title)
 		return
 	}
 	b := a.blocks[i]
+	if hasWikiLink(b.text) {
+		a.linkBlockView(i)
+		return
+	}
 	md := &b.state
-	md.Source = wikiToMarkdown(b.text)
+	md.Source = a.wikiToChips(b.text)
 	md.Style = mdview.Style{Size: 15, LineHeight: 26}
 	view := mdview.View("笔记段落", md).FillWidth().Height(previewHeight(b.text))
 	if view.Clicked() {
 		a.renamingRel = ""
 		a.beginEdit(i)
 	}
+}
+
+// linkBlockView renders a block that carries [[links]] as text runs and pills,
+// the same look the 链接到 row uses, because the markdown renderer cannot draw
+// a chip and its links crash the process when clicked.
+func (a *App) linkBlockView(i int) {
+	b := a.blocks[i]
+	counts := a.ws.TitleCounts()
+	ui.Flow().FillWidth().Gap(4).Items(ui.Center).Children(func() {
+		for _, seg := range splitWikiSegments(b.text) {
+			piece := seg
+			if !piece.Link {
+				for _, line := range strings.Split(piece.Text, "\n") {
+					if strings.TrimSpace(line) == "" {
+						continue
+					}
+					ui.Text(line).FontSize(15).LineHeight(26).Color(colText)
+				}
+				continue
+			}
+			rel := a.ws.ResolveLink(a.noteRel, piece.Text)
+			label := piece.Label
+			if rel != "" && counts[strings.ToLower(relBaseName(rel))] > 1 {
+				if dir := store.ParentRel(rel); dir != "" {
+					label += " · " + dir
+				}
+			}
+			if rel == "" {
+				chip := ui.Row().Items(ui.Center).Height(22).PadSides(3, 9, 3, 9).Radius(11).
+					Border(1, colDanger).
+					HitWith(ui.ID(), "缺失 "+label, gfx.HitOptions{Cursor: gfx.PointerCursorHand})
+				chip.Children(func() { ui.Text("✗ " + label).FontSize(12).Color(colDanger) })
+				if chip.Clicked() {
+					a.openSearchTag(piece.Label)
+				}
+				continue
+			}
+			chip := ui.Row().Items(ui.Center).Height(22).PadSides(3, 9, 3, 9).Radius(11).
+				Background(colSelect).HitWith(ui.ID(), label, gfx.HitOptions{Cursor: gfx.PointerCursorHand})
+			chip.Children(func() { ui.Text(label).FontSize(12).Color(colAccent) })
+			if chip.Clicked() {
+				a.sel = rel
+				a.selectNode(rel)
+			}
+		}
+		// still needs a way into the source: a small edit affordance
+		edit := ui.Row().Width(20).Height(20).Items(ui.Center).Justify(ui.Center).
+			HitWith(ui.ID(), "编辑此段", gfx.HitOptions{Cursor: gfx.PointerCursorHand}).Tooltip("编辑此段")
+		edit.Children(func() { ui.Icon(icoEdit).Width(12).Height(12).Color(colMuted) })
+		if edit.Clicked() {
+			a.beginEdit(i)
+		}
+	})
+}
+
+// relBaseName is the file name of a relative path, extension included.
+func relBaseName(rel string) string {
+	if i := strings.LastIndex(rel, "/"); i >= 0 {
+		return rel[i+1:]
+	}
+	return rel
 }
 
 func previewHeight(src string) float32 {
@@ -929,6 +1054,13 @@ func (a *App) selectNode(rel string) {
 		// (no pointer handler: Viva crashes on rendered link clicks)
 		a.editIdx = -1
 		a.status = ""
+		// a fresh note has nothing to click on: open its first block
+		if strings.TrimSpace(text) == "" {
+			if len(a.blocks) == 0 {
+				a.blocks = []*block{{}}
+			}
+			a.beginEdit(0)
+		}
 	}
 }
 
@@ -963,9 +1095,77 @@ func (a *App) beginEdit(i int) {
 	if i < 0 || i >= len(a.blocks) {
 		return
 	}
+	if a.editIdx >= 0 && a.editIdx != i {
+		a.commitEdit()
+	}
 	a.editIdx = i
 	a.editBuf = a.blocks[i].text
 	a.seenBuf = a.editBuf
+}
+
+// newBlockAfter commits the block being edited and starts a fresh one below it.
+func (a *App) newBlockAfter(i int) {
+	a.commitEdit()
+	a.blocks = append(a.blocks, nil)
+	copy(a.blocks[i+2:], a.blocks[i+1:])
+	a.blocks[i+1] = &block{}
+	a.beginEdit(i + 1)
+	a.persist()
+}
+
+// editKey gives the block editor Typora-like keys: Enter ends a one-line block
+// and starts the next one, Backspace on an empty block removes it, and Tab
+// indents. Multi-line blocks (lists, code, tables) keep Enter for new lines.
+func (a *App) editKey(i int, e gfx.KeyEvent) gfx.EventResult {
+	if e.Release {
+		return gfx.EventResult{}
+	}
+	shift := e.Modifiers&gfx.ModifierShift != 0
+	ctrlAlt := e.Modifiers&(gfx.ModifierControl|gfx.ModifierAlt) != 0
+	if shift || ctrlAlt {
+		return gfx.EventResult{}
+	}
+	if len(a.wikiChoices) > 0 {
+		switch e.Key {
+		case gfx.KeyTab, gfx.KeyEnter:
+			if a.applyWikiChoice() {
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
+		case gfx.KeyDown:
+			a.wikiIdx = (a.wikiIdx + 1) % len(a.wikiChoices)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		case gfx.KeyUp:
+			a.wikiIdx = (a.wikiIdx + len(a.wikiChoices) - 1) % len(a.wikiChoices)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+	}
+	switch e.Key {
+	case gfx.KeyBackspace:
+		if a.editBuf != "" || len(a.blocks) <= 1 {
+			return gfx.EventResult{}
+		}
+		copy(a.blocks[i:], a.blocks[i+1:])
+		a.blocks = a.blocks[:len(a.blocks)-1]
+		a.persist()
+		j := i - 1
+		if j < 0 {
+			j = 0
+		}
+		a.beginEdit(j)
+		return gfx.EventResult{Handled: true, Repaint: true}
+	case gfx.KeyTab:
+		lines := strings.Split(a.editBuf, "\n")
+		for k, line := range lines {
+			if shift {
+				lines[k] = unindentLine(line)
+			} else if strings.TrimSpace(line) != "" || len(lines) == 1 {
+				lines[k] = "  " + line
+			}
+		}
+		a.editBuf = strings.Join(lines, "\n")
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	return gfx.EventResult{}
 }
 
 func (a *App) commitEdit() {
@@ -1075,7 +1275,9 @@ func (a *App) pdfCard(abs string) {
 
 // rowAction is one of the small icon buttons at the end of a catalog row.
 func (a *App) rowAction(icon gfx.Icon, name string, onClick func()) {
-	btn := ui.Row().Width(22).Height(22).Items(ui.Center).Justify(ui.Center).Hit(ui.ID(), name)
+	btn := ui.Row().Width(22).Height(22).Items(ui.Center).Justify(ui.Center).
+		HitWith(ui.ID(), name, gfx.HitOptions{Cursor: gfx.PointerCursorHand, Hint: name}).
+		Tooltip(name)
 	btn.Children(func() {
 		ui.Icon(icon).Width(13).Height(13).Color(colMuted)
 	})
@@ -1233,7 +1435,8 @@ func (a *App) rekeyTab(oldRel, newRel string) {
 // iconButton is a borderless icon-only action of the top bar.
 func (a *App) iconButton(icon gfx.Icon, name string, onClick func()) {
 	btn := ui.Row().Width(32).Height(30).Items(ui.Center).Justify(ui.Center).
-		Radius(6).Hit(ui.ID(), name)
+		Radius(6).HitWith(ui.ID(), name, gfx.HitOptions{Cursor: gfx.PointerCursorHand, Hint: name}).
+		Tooltip(name)
 	btn.Children(func() {
 		ui.Icon(icon).Width(17).Height(17).Color(colText)
 	})
@@ -1284,15 +1487,16 @@ func (a *App) docHeader(node *store.Node, editable bool) {
 		if !editable {
 			return
 		}
+		// one state at a time: write while editing, or start editing from view.
+		// Committing already writes, so no separate save button sits beside it.
 		if a.editIdx >= 0 {
 			a.iconButton(icoLink, "插入链接", func() { a.insertLinkBrackets() })
 			a.iconButton(icoCheck, "完成编辑", func() { a.commitEdit() })
 		} else {
 			a.iconButton(icoEdit, "编辑", func() { a.beginEdit(0) })
 		}
-		a.iconButton(icoSave, "保存", func() { a.save() })
 	})
-	a.tagChips(node.Rel)
+	a.tagChips(node.Rel, editable)
 }
 
 // folderView shows a directory node: what it holds and how to add to it.
@@ -1370,7 +1574,8 @@ func (a *App) closeOtherTabs() {
 // tabStripAction is the leading button of the tab strip.
 func (a *App) tabStripAction(icon gfx.Icon, name string, onClick func()) {
 	btn := ui.Row().Width(40).Height(28).Items(ui.Center).Justify(ui.Center).
-		Radius(6).Hit(ui.ID(), name)
+		Radius(6).HitWith(ui.ID(), name, gfx.HitOptions{Cursor: gfx.PointerCursorHand, Hint: name}).
+		Tooltip(name)
 	btn.Children(func() {
 		ui.Icon(icon).Width(15).Height(15).Color(colMuted)
 	})
@@ -1390,4 +1595,15 @@ func (a *App) clipText(s string, size float32, bold bool, ink ui.Color) {
 			t.Bold()
 		}
 	})
+}
+
+// unindentLine strips one level of two spaces, or a leading tab.
+func unindentLine(line string) string {
+	switch {
+	case strings.HasPrefix(line, "\t"):
+		return line[1:]
+	case strings.HasPrefix(line, "  "):
+		return line[2:]
+	}
+	return line
 }

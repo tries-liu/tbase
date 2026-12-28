@@ -2,6 +2,7 @@ package store
 
 import (
 	"archive/zip"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -468,5 +469,142 @@ func TestMultiTagIntersection(t *testing.T) {
 	// a single tag still works through the old entry point
 	if got := ws.SearchTagged("", "重要", 50); len(got) != 2 {
 		t.Fatalf("SearchTagged = %d", len(got))
+	}
+}
+
+func TestChangePasswordPlain(t *testing.T) {
+	ws := newWS(t, false)
+	if _, err := ws.CreateNote("", "甲"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.ChangePassword("wrong", "new123456"); err == nil {
+		t.Fatal("wrong old password was accepted")
+	}
+	if err := ws.ChangePassword("pw123456", "  "); err == nil {
+		t.Fatal("empty new password was accepted")
+	}
+	if err := ws.ChangePassword("pw123456", "new123456"); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	again, err := Open(ws.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Unlock("pw123456"); err == nil {
+		t.Fatal("old password still unlocks a plain workspace")
+	}
+	if err := again.Unlock("new123456"); err != nil {
+		t.Fatalf("new password: %v", err)
+	}
+}
+
+func TestChangePasswordEncryptedReencrypts(t *testing.T) {
+	ws := newWS(t, true)
+	note, err := ws.CreateNote("", "加密笔记")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.WriteNote(note, "# 秘密\n\n只有新密码能读。\n"); err != nil {
+		t.Fatal(err)
+	}
+	link, err := ws.CreateLink("", "外链", Link{Kind: "url", Target: "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ws.ChangePassword("pw123456", "new123456"); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+
+	again, err := Open(ws.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Unlock("pw123456"); err == nil {
+		t.Fatal("old password still unlocks after re-encryption")
+	}
+	if err := again.Unlock("new123456"); err != nil {
+		t.Fatalf("new password: %v", err)
+	}
+	body, err := again.ReadNote(note)
+	if err != nil {
+		t.Fatalf("ReadNote after rekey: %v", err)
+	}
+	if !strings.Contains(body, "只有新密码能读") {
+		t.Fatalf("note content lost: %q", body)
+	}
+	l, err := again.ReadLink(link)
+	if err != nil {
+		t.Fatalf("ReadLink after rekey: %v", err)
+	}
+	if l.Target != "https://example.com" {
+		t.Fatalf("link payload = %+v", l)
+	}
+}
+
+func TestChangePasswordNoStagingLeft(t *testing.T) {
+	ws := newWS(t, true)
+	note, _ := ws.CreateNote("", "甲")
+	_ = ws.WriteNote(note, "正文\n")
+	if err := ws.ChangePassword("pw123456", "new123456"); err != nil {
+		t.Fatal(err)
+	}
+	var staged []string
+	_ = filepath.WalkDir(ws.Root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".rekey") {
+			staged = append(staged, p)
+		}
+		return nil
+	})
+	if len(staged) != 0 {
+		t.Fatalf("temporary files left behind: %v", staged)
+	}
+}
+
+func TestWikiLinkPathsAndMissing(t *testing.T) {
+	ws := newWS(t, false)
+	a, _ := ws.CreateFolder("", "甲")
+	b, _ := ws.CreateFolder("", "乙")
+	na, err := ws.CreateNote(a, "记录")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb, err := ws.CreateNote(b, "记录")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := ws.CreateNote(a, "来源")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "同名 " + "[[" + "记录" + "]]" +
+		"\n跨目录 " + "[[" + "乙/记录" + "]]" +
+		"\n缺失 " + "[[" + "不存在" + "]]"
+	if err := ws.WriteNote(src, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	out := ws.Outgoing(src)
+	if len(out) != 3 {
+		t.Fatalf("outgoing = %d", len(out))
+	}
+	// the index keeps links per line in no particular order
+	got := map[string]string{}
+	for _, t := range out {
+		got[t.Title] = t.Rel
+	}
+	if got["记录"] != na {
+		t.Fatalf("bare name resolved to %q, want %q", got["记录"], na)
+	}
+	if got["乙/记录"] != nb {
+		t.Fatalf("path form resolved to %q, want %q", got["乙/记录"], nb)
+	}
+	if got["不存在"] != "" {
+		t.Fatalf("missing target resolved to %q", got["不存在"])
+	}
+	if got := ws.ResolveLink(src, "乙/记录"); got != nb {
+		t.Fatalf("ResolveLink = %q", got)
 	}
 }

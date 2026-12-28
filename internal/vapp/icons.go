@@ -99,6 +99,39 @@ var (
 			gfx.LineTo(20, 20),
 		}}
 
+	icoLock = gfx.Icon{ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
+		Commands: []gfx.PathCommand{
+			gfx.MoveTo(6, 11), gfx.LineTo(18, 11),
+			gfx.LineTo(18, 20), gfx.LineTo(6, 20), gfx.ClosePath(),
+			gfx.MoveTo(8.5, 11),
+			gfx.LineTo(8.5, 8),
+			gfx.CubicTo(8.5, 5.5, 10.1, 3.8, 12, 3.8),
+			gfx.CubicTo(13.9, 3.8, 15.5, 5.5, 15.5, 8),
+			gfx.LineTo(15.5, 11),
+		}}
+
+	icoInfo = gfx.Icon{ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
+		Commands: []gfx.PathCommand{
+			gfx.MoveTo(12, 4),
+			gfx.CubicTo(16.4, 4, 20, 7.6, 20, 12),
+			gfx.CubicTo(20, 16.4, 16.4, 20, 12, 20),
+			gfx.CubicTo(7.6, 20, 4, 16.4, 4, 12),
+			gfx.CubicTo(4, 7.6, 7.6, 4, 12, 4),
+			gfx.MoveTo(12, 10.5), gfx.LineTo(12, 16),
+			gfx.MoveTo(12, 7.6), gfx.LineTo(12, 7.7),
+		}}
+
+	// sliders, not a sun: the settings button must not read as the theme one
+	icoGear = gfx.Icon{ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
+		Commands: []gfx.PathCommand{
+			gfx.MoveTo(4, 7), gfx.LineTo(20, 7),
+			gfx.MoveTo(4, 12), gfx.LineTo(20, 12),
+			gfx.MoveTo(4, 17), gfx.LineTo(20, 17),
+			gfx.MoveTo(9, 4), gfx.LineTo(9, 10),
+			gfx.MoveTo(15, 9), gfx.LineTo(15, 15),
+			gfx.MoveTo(9, 14), gfx.LineTo(9, 20),
+		}}
+
 	icoPlus = gfx.Icon{ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.JoinRound,
 		Commands: []gfx.PathCommand{
 			gfx.MoveTo(12, 5), gfx.LineTo(12, 19),
@@ -271,23 +304,60 @@ var icoCalendar = gfx.Icon{ViewBox: 24, Stroke: 2, Cap: gfx.CapRound, Join: gfx.
 		gfx.MoveTo(8, 3), gfx.LineTo(8, 7), gfx.MoveTo(16, 3), gfx.LineTo(16, 7),
 	}}
 
-// iconLibrary is what the icon picker offers.
-var iconLibrary = []struct {
+// iconItem is one pickable picture. Group is the chip it is listed under.
+type iconItem struct {
 	Key   string
 	Label string
+	Group string
 	Icon  gfx.Icon
-}{
-	{"folder", "目录", icoFolder},
-	{"note", "笔记", icoNote},
-	{"doc", "文档", icoDoc},
-	{"link", "链接", icoLink},
-	{"image", "图片", icoImage},
-	{"book", "图书", icoBook},
-	{"star", "星标", icoStar},
-	{"flag", "旗帜", icoFlag},
-	{"tag", "标签", icoTag},
-	{"bulb", "灵感", icoBulb},
-	{"calendar", "日历", icoCalendar},
+}
+
+// iconLibrary is what the icon picker offers.
+var iconLibrary = []iconItem{
+	// 文件与内容
+	{"folder", "目录", "文件", icoFolder},
+	{"note", "笔记", "文件", icoNote},
+	{"doc", "文档", "文件", icoDoc},
+	{"link", "链接", "文件", icoLink},
+	{"image", "图片", "文件", icoImage},
+	{"book", "图书", "文件", icoBook},
+	{"bookmark", "书签", "文件", icoBookmark},
+	{"tag", "标签", "文件", icoTag},
+	{"mail", "邮件", "文件", icoMail},
+	{"grid", "表格", "文件", icoGrid},
+	{"database", "数据", "文件", icoDatabase},
+	// 符号
+	{"star", "星标", "符号", icoStar},
+	{"flag", "旗帜", "符号", icoFlag},
+	{"heart", "喜欢", "符号", icoHeart},
+	{"bulb", "灵感", "符号", icoBulb},
+	{"bolt", "想法", "符号", icoBolt},
+	{"target", "目标", "符号", icoTarget},
+	{"shield", "安全", "符号", icoShield},
+	{"lock", "锁定", "符号", icoLock},
+	{"check", "完成", "符号", icoCheckCircle},
+	{"cross", "取消", "符号", icoCrossCircle},
+	{"eye", "关注", "符号", icoEye},
+	// 生活与工作
+	{"calendar", "日历", "生活", icoCalendar},
+	{"clock", "时间", "生活", icoClock},
+	{"pin", "地点", "生活", icoPin},
+	{"home", "家庭", "生活", icoHome},
+	{"gift", "礼物", "生活", icoGift},
+	{"leaf", "生活", "生活", icoLeaf},
+	{"cloud", "云", "生活", icoCloud},
+	{"globe", "网络", "生活", icoGlobe},
+	// 技术与杂项
+	{"user", "人物", "杂项", icoUser},
+	{"pen", "写作", "杂项", icoPen},
+	{"scissors", "剪贴", "杂项", icoScissors},
+	{"music", "音乐", "杂项", icoMusic},
+	{"video", "视频", "杂项", icoVideo},
+	{"code", "代码", "杂项", icoCode},
+	{"terminal", "终端", "杂项", icoTerminal},
+	{"download", "下载", "杂项", icoDownload},
+	{"upload", "上传", "杂项", icoUpload},
+	{"list", "清单", "杂项", icoList},
 }
 
 func iconByKey(key string) (gfx.Icon, bool) {

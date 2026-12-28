@@ -2,7 +2,9 @@ package vapp
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"tbase/internal/store"
@@ -12,6 +14,7 @@ import (
 func (a *App) linkSection(node *store.Node) {
 	out := a.ws.Outgoing(node.Rel)
 	back := a.ws.BacklinkHits(node.Rel)
+	counts := a.ws.TitleCounts()
 	if len(out) == 0 && len(back) == 0 {
 		return
 	}
@@ -28,12 +31,26 @@ func (a *App) linkSection(node *store.Node) {
 					if target.Alias != "" {
 						label = target.Alias
 					}
+					// same-named notes would look identical: name the folder
+					if target.Rel != "" {
+						base := strings.TrimSuffix(relBaseName(target.Rel), ".md")
+						if counts[strings.ToLower(base)] > 1 {
+							if dir := store.ParentRel(target.Rel); dir != "" {
+								label += " · " + dir
+							}
+						}
+					}
 					if target.Rel == "" {
 						orphan := ui.Row().Items(ui.Center).Height(24).PadSides(3, 10, 3, 10).
-							Radius(12).Border(1, colLine).Hit(ui.ID(), label)
+							Radius(12).Border(1, colDanger).
+							HitWith(ui.ID(), "缺失 "+label, gfx.HitOptions{Cursor: gfx.PointerCursorHand}).
+							Tooltip("目标不存在，点一下可以照常搜索")
 						orphan.Children(func() {
-							ui.Text("未找到 · " + label).FontSize(11).Color(colMuted)
+							ui.Text("✗ " + label).FontSize(11).Color(colDanger)
 						})
+						if orphan.Clicked() {
+							a.openSearchTag(label)
+						}
 						continue
 					}
 					chip := ui.Row().Items(ui.Center).Height(24).PadSides(3, 10, 3, 10).
@@ -57,7 +74,11 @@ func (a *App) linkSection(node *store.Node) {
 				row.Children(func() {
 					ui.Icon(icoNote).Width(14).Height(14)
 					ui.Column().FillWidth().Gap(2).Children(func() {
-						ui.Text(hit.Title).FontSize(12).Bold().Color(colText)
+						title := hit.Title
+						if dir := store.ParentRel(hit.Rel); dir != "" {
+							title += " · " + dir
+						}
+						ui.Text(title).FontSize(12).Bold().Color(colText)
 						ui.Text(fmt.Sprintf("第 %d 行 · %s", hit.Line, hit.Text)).FontSize(11).Color(colMuted)
 					})
 				})

@@ -32,28 +32,59 @@ func (a *App) dialogs() {
 	a.iconDialog()
 	a.tagDialog()
 	a.moveDialog()
+	a.settingsDialog()
 }
 
-// iconDialog lets a node carry one of the built-in vector icons.
+// iconDialog lets a node carry one of the built-in vector icons. The set is
+// grouped, so finding a picture stays quick as the library grows.
 func (a *App) iconDialog() {
 	if !a.iconOpen {
 		return
 	}
-	ui.Modal(&a.iconOpen, "选择图标", ui.ModalSpec{Width: 460}, func() {
-		ui.Column().FillWidth().Gap(10).Children(func() {
-			ui.Text("图标会显示在左侧目录树中").FontSize(12).Color(colMuted)
-			for start := 0; start < len(iconLibrary); start += 6 {
-				end := start + 6
-				if end > len(iconLibrary) {
-					end = len(iconLibrary)
+	groups := []string{"全部", "文件", "符号", "生活", "杂项"}
+	ui.Modal(&a.iconOpen, "选择图标", ui.ModalSpec{Width: 600, Height: 520}, func() {
+		ui.Column().FillWidth().FillHeight().Gap(10).Children(func() {
+			ui.Flow().FillWidth().Gap(6).Children(func() {
+				for _, g := range groups {
+					name := g
+					chip := ui.Row().Items(ui.Center).Height(24).PadSides(4, 12, 4, 12).
+						Radius(12).Hit(ui.ID(), "图标·"+name)
+					active := a.iconGroup == name || (name == "全部" && a.iconGroup == "")
+					if active {
+						chip = chip.Background(colSelect)
+					} else {
+						chip = chip.Background(colChip)
+					}
+					chip.Children(func() {
+						ink := colMuted
+						if active {
+							ink = colText
+						}
+						ui.Text(name).FontSize(12).Color(ink)
+					})
+					if chip.Clicked() {
+						if name == "全部" {
+							a.iconGroup = ""
+						} else {
+							a.iconGroup = name
+						}
+					}
 				}
-				ui.Row().Gap(8).Children(func() {
-					for _, it := range iconLibrary[start:end] {
+			})
+			ui.Scroll().Fill().Children(func() {
+				ui.Flow().FillWidth().Gap(8).Children(func() {
+					for _, it := range iconLibrary {
 						item := it
-						cell := ui.Column().Width(64).Height(58).Items(ui.Center).Justify(ui.Center).
-							Gap(2).Radius(8).Border(1, colLine).Hit(ui.ID(), item.Label)
+						if a.iconGroup != "" && item.Group != a.iconGroup {
+							continue
+						}
+						cell := ui.Column().Width(84).Height(70).Items(ui.Center).Justify(ui.Center).
+							Gap(4).Radius(8).Border(1, colLine).Hit(ui.ID(), item.Label)
+						if currentIconKey(a.ws, a.sel) == iconPrefix+item.Key {
+							cell = cell.Background(colSelect).Border(1, colAccent)
+						}
 						cell.Children(func() {
-							ui.Icon(item.Icon).Width(20).Height(20).Color(colAccent)
+							ui.Icon(item.Icon).Width(22).Height(22).Color(colAccent)
 							ui.Text(item.Label).FontSize(10).Color(colMuted)
 						})
 						if cell.Clicked() {
@@ -66,7 +97,7 @@ func (a *App) iconDialog() {
 						}
 					}
 				})
-			}
+			})
 		})
 	}, func() {
 		if ui.Button("恢复默认").Clicked() {
@@ -78,6 +109,14 @@ func (a *App) iconDialog() {
 			a.iconOpen = false
 		}
 	})
+}
+
+// currentIconKey is the icon key the node carries now, "" when it has none.
+func currentIconKey(ws *store.Workspace, rel string) string {
+	if n := ws.Find(rel); n != nil {
+		return n.Icon
+	}
+	return ""
 }
 
 func (a *App) newNodeDialog() {
@@ -474,4 +513,146 @@ func (a *App) confirmDeleteNow() {
 	a.pendingDelete = ""
 	a.sel = ""
 	a.selectFirst()
+}
+
+// settingsDialog is the workspace's settings window: a column of sections on
+// the left, the section's content on the right. Sections are separate so cloud
+// sync and other future switches have a home.
+func (a *App) settingsDialog() {
+	if !a.settingsOpen {
+		return
+	}
+	sections := []struct {
+		name string
+		icon gfx.Icon
+	}{
+		{"知识库", icoBook},
+		{"安全", icoLock},
+		{"关于", icoInfo},
+	}
+	ui.Modal(&a.settingsOpen, "设置", ui.ModalSpec{Width: 720, Height: 560}, func() {
+		saved := false
+		ui.Row().Fill().Children(func() {
+			ui.Column().Width(168).FillHeight().Pad(8).Gap(2).Background(colSidebar).Children(func() {
+				for i, sec := range sections {
+					idx := i
+					item := sec
+					ui.Key(item.name)
+					row := ui.Row().FillWidth().Height(34).PadX(10).Gap(8).Items(ui.Center).Radius(6).
+						HitWith(ui.ID(), "设置·"+item.name, gfx.HitOptions{Cursor: gfx.PointerCursorHand})
+					if a.settingsTab == idx {
+						row = row.Background(colSelect)
+					}
+					row.Children(func() {
+						ink := colMuted
+						if a.settingsTab == idx {
+							ink = colText
+						}
+						ui.Icon(item.icon).Width(15).Height(15).Color(ink)
+						ui.Text(item.name).FontSize(13).Color(ink)
+					})
+					if row.Clicked() {
+						a.settingsTab = idx
+						a.settingsErr = ""
+					}
+				}
+			})
+			ui.Column().FillWidth().FillHeight().Pad(18).Gap(12).Children(func() {
+				switch a.settingsTab {
+				case 1:
+					saved = a.settingsSecurity()
+				case 2:
+					a.settingsAbout()
+				default:
+					a.settingsLibrary()
+				}
+			})
+		})
+		if saved {
+			a.applyPasswordChange()
+		}
+	}, func() {
+		if ui.Button("关闭").Clicked() {
+			a.settingsOpen = false
+		}
+		if a.settingsTab == 1 && ui.Button("保存").Clicked() {
+			a.applyPasswordChange()
+		}
+	})
+}
+
+// settingsLibrary describes the open knowledge base.
+func (a *App) settingsLibrary() {
+	folders, notes, links, docs := a.ws.Counts()
+	ui.Text("知识库").FontSize(16).Bold().Color(colText)
+	ui.Divider()
+	a.settingsRow("名称", a.ws.Meta.Name)
+	a.settingsRow("位置", a.ws.Root)
+	mode := "纯文本（笔记是普通 .md 文件）"
+	if a.ws.Meta.Encrypted {
+		mode = "加密存储（AES-256-GCM 密文落盘）"
+	}
+	a.settingsRow("存储", mode)
+	a.settingsRow("创建于", a.ws.Meta.Created)
+	a.settingsRow("内容", fmt.Sprintf("%d 个目录 · %d 篇笔记 · %d 个链接 · %d 个文档",
+		folders, notes, links, docs))
+}
+
+// settingsSecurity holds the password change.
+func (a *App) settingsSecurity() bool {
+	ui.Text("安全").FontSize(16).Bold().Color(colText)
+	ui.Divider()
+	hint := "密码只用于打开知识库，笔记本身是明文。"
+	if a.ws.Meta.Encrypted {
+		hint = "笔记与链接以密文落盘；改密码会先全部重新加密再换密钥。"
+	}
+	ui.Text(hint).FontSize(12).Color(colMuted)
+	ui.Text("修改密码").FontSize(13).Bold().Color(colText)
+	ui.Text("旧密码").FontSize(12).Color(colMuted)
+	f1 := ui.TextField(&a.setOldPwd, "旧密码", "当前密码").FillWidth().Secure()
+	ui.Text("新密码").FontSize(12).Color(colMuted)
+	f2 := ui.TextField(&a.setNewPwd, "新密码", "至少一位字符").FillWidth().Secure()
+	f3 := ui.TextField(&a.setNewPwd2, "确认新密码", "再输入一次").FillWidth().Secure()
+	if a.settingsErr != "" {
+		ui.Text(a.settingsErr).FontSize(12).Color(colDanger)
+	}
+	return f1.Submitted() || f2.Submitted() || f3.Submitted()
+}
+
+// settingsAbout names the build and the project.
+func (a *App) settingsAbout() {
+	ui.Text("关于").FontSize(16).Bold().Color(colText)
+	ui.Divider()
+	a.settingsRow("版本", "v"+appVersion)
+	a.settingsRow("存储格式", "目录即目录，笔记即 .md，元数据在 tbase.json")
+	a.settingsRow("许可", "Apache-2.0")
+	a.settingsRow("项目", "https://github.com/tries-liu/tbase")
+}
+
+// settingsRow is one label / value line of a settings section.
+func (a *App) settingsRow(label, value string) {
+	ui.Row().FillWidth().Gap(12).Items(ui.Center).Children(func() {
+		ui.Text(label).FontSize(12).Color(colMuted).Width(64)
+		ui.Text(value).FontSize(13).Color(colText)
+	})
+}
+
+// applyPasswordChange validates the form and rewrites the workspace password.
+func (a *App) applyPasswordChange() {
+	a.settingsErr = ""
+	if a.setNewPwd == "" {
+		a.settingsErr = "请填写新密码"
+		return
+	}
+	if a.setNewPwd != a.setNewPwd2 {
+		a.settingsErr = "两次输入的新密码不一致"
+		return
+	}
+	if err := a.ws.ChangePassword(a.setOldPwd, a.setNewPwd); err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.setOldPwd, a.setNewPwd, a.setNewPwd2 = "", "", ""
+	a.settingsOpen = false
+	a.status = "密码已修改"
 }

@@ -56,7 +56,7 @@ func (a *App) rightRail() {
 // railButton is one icon-only switch of a rail.
 func (a *App) railButton(icon gfx.Icon, name string, active bool, onClick func()) {
 	btn := ui.Column().Width(40).Height(40).Items(ui.Center).Justify(ui.Center).
-		Hit(ui.ID(), name)
+		HitWith(ui.ID(), name, gfx.HitOptions{Cursor: gfx.PointerCursorHand, Hint: name}).Tooltip(name)
 	if active {
 		btn = btn.Background(colSelect)
 	}
@@ -77,7 +77,7 @@ func railInk(active bool) ui.Color {
 
 // navPanel is the column the left rail switches between.
 func (a *App) navPanel() {
-	panel := ui.Column().Width(272).FillHeight().Background(colSidebar).
+	panel := ui.Column().Width(a.navSplit.Pos).FillHeight().Background(colSidebar).
 		Hit(ui.ID(), "导航区")
 	if panel.Clicked() {
 		// a click on the panel's empty space leaves rename mode

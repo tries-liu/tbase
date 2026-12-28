@@ -826,7 +826,17 @@ func verifyValue(key []byte) string {
 }
 
 func (w *Workspace) encrypt(plain []byte) ([]byte, error) {
-	block, err := aes.NewCipher(w.key)
+	return sealWith(w.key, plain)
+}
+
+func (w *Workspace) decrypt(blob []byte) ([]byte, error) {
+	return openWith(w.key, blob)
+}
+
+// sealWith encrypts with an explicit key: the password change re-seals files
+// with the new key before the workspace adopts it.
+func sealWith(key, plain []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
@@ -842,11 +852,11 @@ func (w *Workspace) encrypt(plain []byte) ([]byte, error) {
 	return gcm.Seal(out, nonce, plain, nil), nil
 }
 
-func (w *Workspace) decrypt(blob []byte) ([]byte, error) {
+func openWith(key, blob []byte) ([]byte, error) {
 	if len(blob) < len(encMagic) || string(blob[:len(encMagic)]) != encMagic {
 		return nil, errors.New("文件不是加密格式")
 	}
-	block, err := aes.NewCipher(w.key)
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
